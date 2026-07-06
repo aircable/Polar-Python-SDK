@@ -197,6 +197,29 @@ class BasePolarDevice:
         if result is False:
             raise RuntimeError("Windows pairing was rejected or did not complete.")
 
+    async def _drain_pmd_control_queue(self) -> None:
+        """Drop any stale PMD control frames before a new command is issued."""
+        queue = getattr(self.polar_device, "_queue_pmd_control", None)
+        if not queue:
+            return
+
+        while True:
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            except Exception:
+                return
+
+    @staticmethod
+    def _is_malformed_control_response_error(exc: Exception) -> bool:
+        err_str = str(exc).lower()
+        return (
+            isinstance(exc, IndexError)
+            or "bytearray index out of range" in err_str
+            or "measurementsettings.from_bytes" in err_str
+        )
+
     async def start_streams(self) -> None:
         """To be overridden by subclasses to start their specific streams."""
         pass
@@ -266,6 +289,7 @@ class BasePolarDevice:
             self._log(f"[DEBUG] {label} skipped — not in available features")
             return
         try:
+            await self._drain_pmd_control_queue()
             settings = await self._get_default_settings(measurement_type)
             # Normalise setting-type keys to plain strings so they can be unpacked as **kwargs.
             resolved: dict[str, object] = {}
@@ -287,7 +311,22 @@ class BasePolarDevice:
                 ):
                     resolved[key] = self.custom_settings[custom_key]
             method = getattr(self.polar_device, method_name)
-            await method(handler, **resolved)
+            await self._drain_pmd_control_queue()
+            try:
+                await method(handler, **resolved)
+            except Exception as exc:
+                if not self._is_malformed_control_response_error(exc):
+                    raise
+
+                # Some Polar devices/backends can surface a short control-point
+                # notification here. Discard any stale frames and try once more.
+                self._log(
+                    f"[DEBUG] {label} stream returned a malformed control response; "
+                    "retrying once after clearing pending PMD control frames."
+                )
+                await self._drain_pmd_control_queue()
+                await asyncio.sleep(0.1)
+                await method(handler, **resolved)
             self._log(f"[DEBUG] {label} stream started OK")
         except Exception:
             self._log(f"[DEBUG] {label} stream failed:")

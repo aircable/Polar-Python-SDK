@@ -1,4 +1,5 @@
 from .h10 import PolarH10
+from .oh1 import PolarOH1
 from .verity_sense import PolarVeritySense
 from .watch import PolarWatch
 
@@ -8,7 +9,9 @@ def create_polar_connector(device, **kwargs):
     name = getattr(device, "name", "") or ""
     name_lower = name.lower()
 
-    if "sense" in name_lower or "oh1" in name_lower:
+    if "oh1" in name_lower:
+        return PolarOH1(device, **kwargs)
+    if "sense" in name_lower:
         return PolarVeritySense(device, **kwargs)
     elif "h10" in name_lower:
         return PolarH10(device, **kwargs)
@@ -18,6 +21,7 @@ def create_polar_connector(device, **kwargs):
 
 __all__ = [
     "PolarH10",
+    "PolarOH1",
     "PolarVeritySense",
     "PolarWatch",
     "create_polar_connector",
